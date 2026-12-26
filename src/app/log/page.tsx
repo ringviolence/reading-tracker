@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import BadgeCelebration from '@/components/BadgeCelebration';
 import type { BadgeDefinition } from '@/lib/badges';
+import { localTodayKey } from '@/lib/dates';
 
 interface Book {
   id: string;
@@ -19,7 +20,7 @@ export default function LogReadingPage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedBookId, setSelectedBookId] = useState(searchParams.get('bookId') ?? '');
   const [currentPage, setCurrentPage] = useState<number | ''>('');
-  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(localTodayKey);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +60,7 @@ export default function LogReadingPage() {
         body: JSON.stringify({
           bookId: selectedBookId,
           endPage: currentPage,
-          date: date !== new Date().toISOString().split('T')[0] ? date : undefined,
+          date,
         }),
       });
 
@@ -138,7 +139,7 @@ export default function LogReadingPage() {
               id="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              max={new Date().toISOString().split('T')[0]}
+              max={localTodayKey()}
               required
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
             />

@@ -5,6 +5,18 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ProgressBar from '@/components/ProgressBar';
 import { ALL_GENRES, GENRE_LABELS, Genre, LANGUAGES } from '@/types';
+import { localTodayKey } from '@/lib/dates';
+
+function AddedByClaude() {
+  return (
+    <span
+      className="inline-block px-2 py-0.5 bg-lavender/30 text-ink/70 text-xs rounded-full align-middle"
+      title="Added with an API token"
+    >
+      added by Claude
+    </span>
+  );
+}
 
 interface ReadingSession {
   id: string;
@@ -12,6 +24,7 @@ interface ReadingSession {
   startPage: number;
   endPage: number;
   pagesRead: number;
+  source: string;
 }
 
 interface Book {
@@ -28,6 +41,7 @@ interface Book {
   isbn?: string | null;
   createdAt: string;
   completedAt?: string | null;
+  source: string;
   sessions: ReadingSession[];
 }
 
@@ -384,6 +398,11 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
                 })()}
                 <div>
                   <h1 className="text-2xl font-bold text-ink">{book.title}</h1>
+                  {book.source === 'claude' && (
+                    <div className="mt-1">
+                      <AddedByClaude />
+                    </div>
+                  )}
                   {book.subtitle && (
                     <p className="text-gray-500">{book.subtitle}</p>
                   )}
@@ -464,6 +483,7 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
                             type="date"
                             value={editingDate}
                             onChange={(e) => setEditingDate(e.target.value)}
+                            max={localTodayKey()}
                             className="px-2 py-1 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-forest focus:border-forest"
                           />
                           <button
@@ -490,6 +510,11 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
                         >
                           {formatDate(session.date)}
                         </button>
+                      )}
+                      {session.source === 'claude' && editingSessionId !== session.id && (
+                        <span className="ml-2">
+                          <AddedByClaude />
+                        </span>
                       )}
                     </td>
                     <td className="py-3 pr-4 text-gray-600">

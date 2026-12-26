@@ -1,5 +1,6 @@
 import { prisma } from './db';
 import { computeLevel } from './levels';
+import { getSeasonForDate, seasonKey } from './seasons';
 
 export type BadgeTier = 'bronze' | 'silver' | 'gold' | 'diamond';
 export type BadgeLine =
@@ -244,10 +245,16 @@ export function getBadgeById(id: string): BadgeDefinition | undefined {
   return BADGE_DEFINITIONS.find((b) => b.id === id);
 }
 
+/**
+ * Award newly earned badges for a season and recompute its XP and level.
+ * With `revoke`, also removes badges whose threshold is no longer met — used
+ * after a session or book is deleted or a session is moved to another date.
+ */
 export async function refreshSeasonProgress(
   userId: string,
   season: { id: string; startDate: Date; endDate: Date },
-): Promise<{ newBadges: BadgeDefinition[]; xp: number; level: number }> {
+  { revoke = false }: { revoke?: boolean } = {},
+): Promise<{ newBadges: BadgeDefinition[]; revokedBadgeIds: string[]; xp: number; level: number }> {
   const [sessions, completedBooks, existingAwards] = await Promise.all([
     prisma.readingSession.findMany({
       where: { userId, date: { gte: season.startDate, lte: season.endDate } },
@@ -263,11 +270,19 @@ export async function refreshSeasonProgress(
   ]);
 
   const metrics = computeSeasonMetrics(sessions, completedBooks);
+  const earned = earnedBadgesForMetrics(metrics);
+  const earnedIds = new Set(earned.map((b) => b.id));
   const awardedIds = new Set(existingAwards.map((a) => a.badgeId));
 
-  const newBadges = earnedBadgesForMetrics(metrics).filter(
-    (b) => !awardedIds.has(b.id),
-  );
+  const newBadges = earned.filter((b) => !awardedIds.has(b.id));
+  const revokedAwards = revoke ? existingAwards.filter((a) => !earnedIds.has(a.badgeId)) : [];
+  const keptAwards = existingAwards.filter((a) => !revokedAwards.includes(a));
+
+  if (revokedAwards.length > 0) {
+    await prisma.badgeAward.deleteMany({
+      where: { id: { in: revokedAwards.map((a) => a.id) } },
+    });
+  }
 
   if (newBadges.length > 0) {
     await prisma.badgeAward.createMany({
@@ -282,7 +297,7 @@ export async function refreshSeasonProgress(
   }
 
   const badgeXp =
-    existingAwards.reduce((sum, a) => sum + a.xpGranted, 0) +
+    keptAwards.reduce((sum, a) => sum + a.xpGranted, 0) +
     newBadges.reduce((sum, b) => sum + b.xpGranted, 0);
   const pageXp = sessions.reduce((sum, s) => sum + s.pagesRead, 0);
   const completionXp = completedBooks.length * 50;
@@ -295,5 +310,41 @@ export async function refreshSeasonProgress(
     update: { xp: totalXp, level },
   });
 
-  return { newBadges, xp: totalXp, level };
+  return {
+    newBadges,
+    revokedBadgeIds: revokedAwards.map((a) => a.badgeId),
+    xp: totalXp,
+    level,
+  };
+}
+
+/** Find the stored Season row containing `date`, creating it if needed. */
+export async function ensureSeason(date: Date) {
+  const info = getSeasonForDate(date);
+  return prisma.season.upsert({
+    where: { year_name: { year: info.year, name: info.name } },
+    create: {
+      year: info.year,
+      name: info.name,
+      startDate: info.startDate,
+      endDate: info.endDate,
+    },
+    update: {},
+  });
+}
+
+/**
+ * Re-sync every season touched by `dates` (deduplicated), revoking badges that
+ * are no longer earned. Call after deleting or re-dating reading data.
+ */
+export async function recalculateSeasons(userId: string, dates: (Date | null | undefined)[]) {
+  const keys = new Map<string, Date>();
+  for (const date of dates) {
+    if (!date) continue;
+    keys.set(seasonKey(getSeasonForDate(date)), date);
+  }
+  for (const date of Array.from(keys.values())) {
+    const season = await ensureSeason(date);
+    await refreshSeasonProgress(userId, season, { revoke: true });
+  }
 }

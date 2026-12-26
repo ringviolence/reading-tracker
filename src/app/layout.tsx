@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import { getCurrentUser } from '@/lib/auth';
 import { getCurrentSeason } from '@/lib/seasons';
 import LogoutButton from '@/components/LogoutButton';
+import TimeZoneCookie from '@/components/TimeZoneCookie';
+import { TIME_ZONE_COOKIE } from '@/lib/dates';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -17,10 +20,12 @@ export default async function RootLayout({
 }) {
   const user = await getCurrentUser();
   const season = getCurrentSeason();
+  const timeZone = (await cookies()).get(TIME_ZONE_COOKIE)?.value ?? null;
 
   return (
     <html lang="en" data-season={season.name}>
       <body className="bg-sage min-h-screen">
+        <TimeZoneCookie current={timeZone} />
         <nav className="bg-forest shadow-sm">
           <div className="max-w-6xl mx-auto px-4">
             <div className="flex items-center justify-between h-16">
@@ -37,6 +42,9 @@ export default async function RootLayout({
                   </Link>
                   <Link href="/seasons" className="text-white/80 hover:text-white">
                     Seasons
+                  </Link>
+                  <Link href="/settings" className="text-white/80 hover:text-white">
+                    Settings
                   </Link>
                   <div className="flex items-center gap-3 ml-4 pl-4 border-l border-white/20">
                     <span className="text-sm text-white/70 hidden sm:inline">

@@ -1,8 +1,10 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { calculateStreak } from '@/lib/streaks';
+import { TIME_ZONE_COOKIE, todayKey } from '@/lib/dates';
 import { getCurrentSeason } from '@/lib/seasons';
 import { getLevelProgress } from '@/lib/levels';
 import { computeSeasonMetrics, getNextBadge, TIER_COLORS } from '@/lib/badges';
@@ -24,7 +26,8 @@ async function getDashboardData(userId: string) {
   const completedBooks = books.filter((b) => b.status === 'COMPLETED');
   const currentlyReadingBooks = books.filter((b) => b.status === 'READING');
   const totalPagesRead = allSessions.reduce((sum, s) => sum + s.pagesRead, 0);
-  const currentStreak = calculateStreak(allSessions.map((s) => s.date));
+  const timeZone = (await cookies()).get(TIME_ZONE_COOKIE)?.value;
+  const currentStreak = calculateStreak(allSessions.map((s) => s.date), todayKey(timeZone));
 
   let seasonProgress = { xp: 0, level: 0 };
   let nextBadge = null;

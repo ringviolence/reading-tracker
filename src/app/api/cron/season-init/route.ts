@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentSeason } from '@/lib/seasons';
-import { refreshSeasonProgress } from '@/lib/badges';
+import { ensureSeason, refreshSeasonProgress } from '@/lib/badges';
 
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('authorization');
@@ -14,20 +14,7 @@ export async function GET(request: NextRequest) {
 
   const seasonInfo = getCurrentSeason();
 
-  let season = await prisma.season.findUnique({
-    where: { year_name: { year: seasonInfo.year, name: seasonInfo.name } },
-  });
-
-  if (!season) {
-    season = await prisma.season.create({
-      data: {
-        year: seasonInfo.year,
-        name: seasonInfo.name,
-        startDate: seasonInfo.startDate,
-        endDate: seasonInfo.endDate,
-      },
-    });
-  }
+  const season = await ensureSeason(new Date());
 
   const users = await prisma.user.findMany({ select: { id: true } });
   for (const user of users) {

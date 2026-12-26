@@ -18,6 +18,7 @@ model User {
   authSessions   Session[]
   seasonProgress SeasonProgress[]
   badgeAwards    BadgeAward[]
+  apiTokens      ApiToken[]
 }
 
 model Session {
@@ -26,6 +27,19 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
+}
+
+model ApiToken {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([userId])
 }
 
 model Book {
@@ -44,6 +58,7 @@ model Book {
   status      String           @default("READING")
   createdAt   DateTime         @default(now())
   completedAt DateTime?
+  source      String           @default("web")
   sessions    ReadingSession[]
 }
 
@@ -57,6 +72,7 @@ model ReadingSession {
   startPage Int
   endPage   Int
   pagesRead Int
+  source    String   @default("web")
 }
 
 model Season {

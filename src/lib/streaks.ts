@@ -1,4 +1,16 @@
-export function calculateStreak(sessionDates: Date[]): number {
+import { todayKey as utcTodayKey } from './dates';
+
+function previousDayKey(dayKey: string): string {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().split('T')[0];
+}
+
+/**
+ * Consecutive reading days ending today or yesterday. Session dates are stored
+ * as UTC midnight of the day they were logged for; `todayKey` is the reader's
+ * local date (YYYY-MM-DD) and defaults to the UTC date.
+ */
+export function calculateStreak(sessionDates: Date[], todayKey: string = utcTodayKey()): number {
   if (sessionDates.length === 0) return 0;
 
   const uniqueDays = new Set<string>();
@@ -9,25 +21,14 @@ export function calculateStreak(sessionDates: Date[]): number {
 
   const sortedDays = Array.from(uniqueDays).sort().reverse();
 
-  const todayKey = new Date().toISOString().split('T')[0];
-  const [ty, tm, td] = todayKey.split('-').map(Number);
-  const yesterdayKey = new Date(Date.UTC(ty, tm - 1, td - 1)).toISOString().split('T')[0];
-
-  if (sortedDays[0] !== todayKey && sortedDays[0] !== yesterdayKey) {
+  if (sortedDays[0] !== todayKey && sortedDays[0] !== previousDayKey(todayKey)) {
     return 0;
   }
 
   let streak = 1;
-  let currentDate = new Date(sortedDays[0]);
-
   for (let i = 1; i < sortedDays.length; i++) {
-    const expectedPrevious = new Date(currentDate);
-    expectedPrevious.setDate(expectedPrevious.getDate() - 1);
-    const expectedKey = expectedPrevious.toISOString().split('T')[0];
-
-    if (sortedDays[i] === expectedKey) {
+    if (sortedDays[i] === previousDayKey(sortedDays[i - 1])) {
       streak++;
-      currentDate = expectedPrevious;
     } else {
       break;
     }
@@ -36,8 +37,10 @@ export function calculateStreak(sessionDates: Date[]): number {
   return streak;
 }
 
-export function getTodayPages(sessions: { date: Date; pagesRead: number }[]): number {
-  const todayKey = new Date().toISOString().split('T')[0];
+export function getTodayPages(
+  sessions: { date: Date; pagesRead: number }[],
+  todayKey: string = utcTodayKey(),
+): number {
   return sessions
     .filter((session) => new Date(session.date).toISOString().split('T')[0] === todayKey)
     .reduce((sum, session) => sum + session.pagesRead, 0);
