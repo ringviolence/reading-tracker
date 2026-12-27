@@ -13,7 +13,7 @@ export type Genre =
   | 'MYSTERY_THRILLER'
   | 'ROMANCE'
   | 'HORROR'
-  // Non-Fiction (11)
+  // Non-Fiction (12)
   | 'BIOGRAPHY_MEMOIR'
   | 'HISTORY'
   | 'SCIENCE_NATURE'
@@ -25,6 +25,7 @@ export type Genre =
   | 'TRAVEL'
   | 'POLITICS_CURRENT_AFFAIRS'
   | 'TECHNOLOGY'
+  | 'RELIGION_SPIRITUALITY'
   // Other (4)
   | 'POETRY'
   | 'GRAPHIC_NOVELS_COMICS'
@@ -51,6 +52,7 @@ export const GENRE_LABELS: Record<Genre, string> = {
   TRAVEL: 'Travel',
   POLITICS_CURRENT_AFFAIRS: 'Politics & Current Affairs',
   TECHNOLOGY: 'Technology',
+  RELIGION_SPIRITUALITY: 'Religion & Spirituality',
   POETRY: 'Poetry',
   GRAPHIC_NOVELS_COMICS: 'Graphic Novels & Comics',
   ESSAYS_COLLECTIONS: 'Essays & Collections',
@@ -80,6 +82,7 @@ export const NON_FICTION_GENRES: Genre[] = [
   'TRAVEL',
   'POLITICS_CURRENT_AFFAIRS',
   'TECHNOLOGY',
+  'RELIGION_SPIRITUALITY',
 ];
 
 export const OTHER_GENRES: Genre[] = [

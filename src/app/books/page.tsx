@@ -3,14 +3,16 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import BookCard from '@/components/BookCard';
+import { bookInclude, serializeBook } from '@/lib/books';
 
 async function getBooks(userId: string) {
   const books = await prisma.book.findMany({
     where: { userId },
+    include: bookInclude,
     orderBy: { createdAt: 'desc' },
   });
 
-  return books;
+  return books.map(serializeBook);
 }
 
 export default async function BooksPage() {
@@ -22,7 +24,10 @@ export default async function BooksPage() {
 
   const books = await getBooks(user.id);
   const currentlyReading = books.filter((b) => b.status === 'READING');
-  const completed = books.filter((b) => b.status === 'COMPLETED');
+  // Finished books by finish date, newest first.
+  const completed = books
+    .filter((b) => b.status === 'COMPLETED')
+    .sort((a, b) => (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0));
 
   return (
     <div className="space-y-8">
@@ -60,8 +65,8 @@ export default async function BooksPage() {
                 currentPage={book.currentPage}
                 totalPages={book.totalPages}
                 status={book.status}
-                coverImage={book.coverImage}
-                isbn={book.isbn}
+                coverUrl={book.coverUrl}
+                rating={book.rating}
               />
             ))}
           </div>
@@ -85,8 +90,8 @@ export default async function BooksPage() {
                 currentPage={book.currentPage}
                 totalPages={book.totalPages}
                 status={book.status}
-                coverImage={book.coverImage}
-                isbn={book.isbn}
+                coverUrl={book.coverUrl}
+                rating={book.rating}
               />
             ))}
           </div>

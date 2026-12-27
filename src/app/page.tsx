@@ -11,20 +11,26 @@ import { computeSeasonMetrics, getNextBadge, TIER_COLORS } from '@/lib/badges';
 import ProgressBar from '@/components/ProgressBar';
 import StatsCard from '@/components/StatsCard';
 import BookCard from '@/components/BookCard';
+import { bookInclude, serializeBook } from '@/lib/books';
 
 async function getDashboardData(userId: string) {
   const seasonInfo = getCurrentSeason();
 
   const [allSessions, books, season] = await Promise.all([
     prisma.readingSession.findMany({ where: { userId }, orderBy: { date: 'desc' } }),
-    prisma.book.findMany({ where: { userId } }),
+    prisma.book.findMany({
+      where: { userId },
+      include: { ...bookInclude, _count: { select: { sessions: true } } },
+    }),
     prisma.season.findUnique({
       where: { year_name: { year: seasonInfo.year, name: seasonInfo.name } },
     }),
   ]);
 
   const completedBooks = books.filter((b) => b.status === 'COMPLETED');
-  const currentlyReadingBooks = books.filter((b) => b.status === 'READING');
+  // Past books (finished, no sessions) count as completed but give no XP or badges.
+  const loggedCompletedBooks = completedBooks.filter((b) => b._count.sessions > 0);
+  const currentlyReadingBooks = books.filter((b) => b.status === 'READING').map(serializeBook);
   const totalPagesRead = allSessions.reduce((sum, s) => sum + s.pagesRead, 0);
   const timeZone = (await cookies()).get(TIME_ZONE_COOKIE)?.value;
   const currentStreak = calculateStreak(allSessions.map((s) => s.date), todayKey(timeZone));
@@ -45,7 +51,7 @@ async function getDashboardData(userId: string) {
     const seasonSessions = allSessions.filter(
       (s) => s.date >= season.startDate && s.date <= season.endDate,
     );
-    const seasonCompletedBooks = completedBooks.filter(
+    const seasonCompletedBooks = loggedCompletedBooks.filter(
       (b) => b.completedAt && b.completedAt >= season.startDate && b.completedAt <= season.endDate,
     );
 
@@ -118,8 +124,8 @@ export default async function Dashboard() {
                 currentPage={book.currentPage}
                 totalPages={book.totalPages}
                 status={book.status}
-                coverImage={book.coverImage}
-                isbn={book.isbn}
+                coverUrl={book.coverUrl}
+                rating={book.rating}
               />
             ))}
           </div>
@@ -128,7 +134,7 @@ export default async function Dashboard() {
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatsCard title="Total Pages" value={data.totalPagesRead.toLocaleString()} subtitle="all time" />
+        <StatsCard title="Total Pages" value={data.totalPagesRead.toLocaleString()} subtitle="logged" />
         <StatsCard title="Completed" value={data.totalBooksCompleted} subtitle="books" />
         <StatsCard
           title="Streak"

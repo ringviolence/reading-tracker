@@ -12,6 +12,8 @@ export interface SeasonCard {
   level: number;
   pagesRead: number;
   bestDay: number;
+  /** False for a season with only past books: no XP, level or page stats. */
+  hasSessions: boolean;
   badges: { id: string; name: string; icon: string; tier: Tier; hint: string }[];
   books: {
     id: string;
@@ -19,7 +21,7 @@ export interface SeasonCard {
     author: string;
     genre: string;
     totalPages: number;
-    coverImage: string | null;
+    coverUrl: string | null;
   }[];
 }
 
@@ -71,7 +73,14 @@ function SeasonCardView({ season }: { season: SeasonCard }) {
       data-season={season.name}
       className="rounded-xl border-2 border-forest bg-sage p-6 shadow-sm"
     >
-      {/* Stat grid: 4-across, 2x2 on mobile */}
+      {!season.hasSessions ? (
+        <div className="mb-5">
+          <Stat label="Season">
+            <span className="text-lg font-bold capitalize">{season.label}</span>
+          </Stat>
+        </div>
+      ) : (
+      /* Stat grid: 4-across, 2x2 on mobile */
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
         <Stat label="Season">
           <span className="text-lg font-bold capitalize">{season.label}</span>
@@ -88,6 +97,7 @@ function SeasonCardView({ season }: { season: SeasonCard }) {
           <span className="text-ink/60 text-sm"> pages</span>
         </Stat>
       </div>
+      )}
 
       {/* Badges */}
       {season.badges.length > 0 && (
@@ -124,10 +134,10 @@ function SeasonCardView({ season }: { season: SeasonCard }) {
                 key={book.id}
                 className="flex gap-3 items-center bg-white/60 rounded-lg p-2"
               >
-                {book.coverImage ? (
+                {book.coverUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={book.coverImage}
+                    src={book.coverUrl}
                     alt=""
                     className="w-10 h-14 object-cover rounded shadow-sm flex-shrink-0"
                   />

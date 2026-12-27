@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import BadgeCelebration from '@/components/BadgeCelebration';
+import StarRating from '@/components/StarRating';
 import type { BadgeDefinition } from '@/lib/badges';
 import { localTodayKey } from '@/lib/dates';
 
@@ -26,6 +27,11 @@ export default function LogReadingPage() {
   const [error, setError] = useState<string | null>(null);
   const [newBadges, setNewBadges] = useState<BadgeDefinition[]>([]);
   const [currentBadgeIndex, setCurrentBadgeIndex] = useState(0);
+  // Offered when this session finishes the book; badges are shown after it.
+  const [finishedBook, setFinishedBook] = useState<{ id: string; title: string } | null>(null);
+  const [pendingBadges, setPendingBadges] = useState<BadgeDefinition[]>([]);
+  const [rating, setRating] = useState<number | null>(null);
+  const [isSavingRating, setIsSavingRating] = useState(false);
 
   useEffect(() => {
     async function fetchBooks() {
@@ -75,19 +81,44 @@ export default function LogReadingPage() {
       }
 
       const data = await response.json();
+      const badges: BadgeDefinition[] = data.newBadges ?? [];
 
-      if (data.newBadges && data.newBadges.length > 0) {
-        setNewBadges(data.newBadges);
-        setCurrentBadgeIndex(0);
+      if (data.bookCompleted && selectedBook) {
+        setFinishedBook({ id: selectedBook.id, title: selectedBook.title });
+        setPendingBadges(badges);
       } else {
-        router.push('/');
-        router.refresh();
+        showBadgesOrFinish(badges);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
       setIsSubmitting(false);
     }
+  }
+
+  function showBadgesOrFinish(badges: BadgeDefinition[]) {
+    if (badges.length > 0) {
+      setNewBadges(badges);
+      setCurrentBadgeIndex(0);
+    } else {
+      router.push('/');
+      router.refresh();
+    }
+  }
+
+  async function handleRatingDone(save: boolean) {
+    if (save && finishedBook && rating != null) {
+      setIsSavingRating(true);
+      // The session is already logged, so a failed rating doesn't block moving on.
+      await fetch(`/api/books/${finishedBook.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating }),
+      }).catch(() => {});
+      setIsSavingRating(false);
+    }
+    setFinishedBook(null);
+    showBadgesOrFinish(pendingBadges);
   }
 
   function handleBadgeClose() {
@@ -232,6 +263,33 @@ export default function LogReadingPage() {
             </button>
           </div>
         </form>
+      )}
+
+      {finishedBook && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl p-6 max-w-sm w-full text-center space-y-4">
+            <p className="text-4xl">🎉</p>
+            <h2 className="text-xl font-bold text-ink">You finished {finishedBook.title}!</h2>
+            <p className="text-sm text-gray-500">How would you rate it?</p>
+            <StarRating value={rating} onChange={setRating} size="text-4xl" disabled={isSavingRating} />
+            <div className="flex gap-3 justify-center">
+              <button
+                onClick={() => handleRatingDone(true)}
+                disabled={isSavingRating || rating == null}
+                className="px-5 py-2 bg-forest text-white rounded-lg hover:bg-forest-dark transition-colors font-medium disabled:opacity-50"
+              >
+                Save rating
+              </button>
+              <button
+                onClick={() => handleRatingDone(false)}
+                disabled={isSavingRating}
+                className="px-5 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors font-medium"
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {newBadges.length > 0 && currentBadgeIndex < newBadges.length && (

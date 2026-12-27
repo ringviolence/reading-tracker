@@ -14,8 +14,8 @@ interface BookCardProps {
   currentPage: number;
   totalPages: number;
   status: string;
-  coverImage?: string | null;
-  isbn?: string | null;
+  coverUrl?: string | null;
+  rating?: number | null;
 }
 
 export default function BookCard({
@@ -27,20 +27,20 @@ export default function BookCard({
   currentPage,
   totalPages,
   status,
-  coverImage,
-  isbn,
+  coverUrl,
+  rating,
 }: BookCardProps) {
   const [imgError, setImgError] = useState(false);
   const isCompleted = status === 'COMPLETED';
   const genreLabel = GENRE_LABELS[genre as Genre] || genre;
-  const coverSrc = coverImage || (isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` : null);
 
   return (
     <Link href={`/books/${id}`} className="block bg-white rounded-lg shadow p-4 hover:shadow-md transition-shadow">
       <div className="flex gap-4">
-        {coverSrc && !imgError ? (
+        {coverUrl && !imgError ? (
+          // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={coverSrc}
+            src={coverUrl}
             alt={title}
             className="w-16 h-24 object-cover rounded"
             onError={() => setImgError(true)}
@@ -56,9 +56,17 @@ export default function BookCard({
           <p className="text-sm text-gray-600 truncate">{author}</p>
           <p className="text-xs text-gray-400 mt-1">{genreLabel}</p>
           {isCompleted ? (
-            <span className="inline-block mt-2 px-2 py-1 bg-sage text-forest text-xs rounded">
-              Completed
-            </span>
+            <div className="flex items-center gap-2 mt-2">
+              <span className="inline-block px-2 py-1 bg-sage text-forest text-xs rounded">
+                Completed
+              </span>
+              {rating != null && (
+                <span className="text-sm text-amber-500" aria-label={`Rated ${rating} of 5`}>
+                  {'★'.repeat(rating)}
+                  <span className="text-gray-300">{'★'.repeat(5 - rating)}</span>
+                </span>
+              )}
+            </div>
           ) : (
             <div className="mt-2">
               <ProgressBar

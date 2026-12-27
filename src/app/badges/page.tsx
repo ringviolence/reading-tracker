@@ -12,16 +12,18 @@ import {
 } from '@/lib/badges';
 import type { BadgeLine } from '@/lib/badges';
 import ProgressBar from '@/components/ProgressBar';
+import { loggedCompletedBookWhere } from '@/lib/books';
 
 async function getBadgeData(userId: string) {
   const seasonInfo = getCurrentSeason();
 
-  const [season, allSessions, books] = await Promise.all([
+  const [season, allSessions, completedBooks] = await Promise.all([
     prisma.season.findUnique({
       where: { year_name: { year: seasonInfo.year, name: seasonInfo.name } },
     }),
     prisma.readingSession.findMany({ where: { userId } }),
-    prisma.book.findMany({ where: { userId } }),
+    // Only finished books with sessions; past books give no badges.
+    prisma.book.findMany({ where: { userId, ...loggedCompletedBookWhere } }),
   ]);
 
   if (!season) {
@@ -35,7 +37,6 @@ async function getBadgeData(userId: string) {
     prisma.badgeAward.findMany({ where: { userId, seasonId: season.id } }),
   ]);
 
-  const completedBooks = books.filter((b) => b.status === 'COMPLETED');
   const seasonSessions = allSessions.filter(
     (s) => s.date >= season.startDate && s.date <= season.endDate,
   );

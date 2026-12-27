@@ -1,4 +1,5 @@
 import { ALL_GENRES, LANGUAGES } from '@/types';
+import { parseAuthorsInput } from './authors';
 
 /** Accepts a positive whole number, or a string of digits. Returns null otherwise. */
 export function parsePositiveInt(value: unknown): number | null {
@@ -33,26 +34,112 @@ export function normalizeForMatch(value: string): string {
   return value.trim().toLowerCase();
 }
 
+/** Accepts a whole number (or a string of one, optionally negative). Returns null otherwise. */
+export function parseInteger(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null;
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
+    const n = parseInt(value, 10);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
+/** True when a YYYY-MM-DD date is after today in every time zone (UTC today + 1 day). */
+export function isFutureDate(date: Date): boolean {
+  const latestToday = new Date();
+  latestToday.setUTCHours(0, 0, 0, 0);
+  latestToday.setUTCDate(latestToday.getUTCDate() + 1);
+  return date.getTime() > latestToday.getTime();
+}
+
 export interface BookInput {
   title: string;
   subtitle: string | null;
-  author: string;
+  authors: string[];
   genre: string;
   language: string;
   totalPages: number;
   isbn: string | null;
-  coverImage: string | null;
+}
+
+/**
+ * Optional book fields. `undefined` means "not in the request" (leave unchanged
+ * on update), `null` means clear.
+ */
+export interface OptionalBookFields {
+  publisher?: string | null;
+  publishedYear?: number | null;
+  originalYear?: number | null;
+  rating?: number | null;
+  startedAt?: Date | null;
+}
+
+const MAX_YEAR_AHEAD = 1;
+
+export function parseOptionalBookFields(
+  body: Record<string, unknown>,
+): OptionalBookFields | { error: string } {
+  const out: OptionalBookFields = {};
+  const maxYear = new Date().getUTCFullYear() + MAX_YEAR_AHEAD;
+
+  if ('publisher' in body) {
+    const v = body.publisher;
+    if (v === null || v === '') out.publisher = null;
+    else if (typeof v === 'string' && v.trim().length <= 200) out.publisher = v.trim().replace(/\s+/g, ' ') || null;
+    else return { error: 'publisher must be text (max 200 characters)' };
+  }
+
+  for (const [field, min] of [['publishedYear', 1000], ['originalYear', -3000]] as const) {
+    if (!(field in body)) continue;
+    const v = body[field];
+    if (v === null || v === '') {
+      out[field] = null;
+      continue;
+    }
+    const year = parseInteger(v);
+    if (year === null || year < min || year > maxYear) {
+      return { error: `${field} must be a whole number between ${min} and ${maxYear}` };
+    }
+    out[field] = year;
+  }
+
+  if ('rating' in body) {
+    const v = body.rating;
+    if (v === null || v === '') out.rating = null;
+    else {
+      const rating = parseInteger(v);
+      if (rating === null || rating < 1 || rating > 5) {
+        return { error: 'rating must be a whole number from 1 to 5, or null' };
+      }
+      out.rating = rating;
+    }
+  }
+
+  if ('startedAt' in body) {
+    const v = body.startedAt;
+    if (v === null || v === '') out.startedAt = null;
+    else {
+      const date = parseDateString(v);
+      if (!date) return { error: 'startedAt must be a valid date in YYYY-MM-DD format' };
+      if (isFutureDate(date)) return { error: 'startedAt cannot be in the future' };
+      out.startedAt = date;
+    }
+  }
+
+  return out;
 }
 
 /** Validates a create/update book body. Never reads `source` from the body. */
 export function parseBookInput(body: Record<string, unknown>): BookInput | { error: string } {
-  const { title, subtitle, author, genre, language, totalPages, isbn, coverImage } = body;
+  const { title, subtitle, genre, language, totalPages, isbn } = body;
+  const authors = parseAuthorsInput(body);
 
-  if (!title || !author || !genre || !language || !totalPages) {
-    return { error: 'Missing required fields: title, author, genre, language, totalPages' };
+  if (!title || !authors || !genre || !language || !totalPages) {
+    return { error: 'Missing required fields: title, authors, genre, language, totalPages' };
   }
-  if (typeof title !== 'string' || !title.trim() || typeof author !== 'string' || !author.trim()) {
-    return { error: 'title and author must be non-empty strings' };
+  if ('error' in authors) return authors;
+  if (typeof title !== 'string' || !title.trim()) {
+    return { error: 'title must be a non-empty string' };
   }
   if (!isGenre(genre)) {
     return { error: `Unknown genre "${String(genre)}". Must be one of: ${ALL_GENRES.join(', ')}` };
@@ -68,11 +155,10 @@ export function parseBookInput(body: Record<string, unknown>): BookInput | { err
   return {
     title: title.trim(),
     subtitle: typeof subtitle === 'string' && subtitle.trim() ? subtitle.trim() : null,
-    author: author.trim(),
+    authors,
     genre: genre as string,
     language: language as string,
     totalPages: totalPagesNum,
     isbn: typeof isbn === 'string' && isbn.trim() ? isbn.trim() : null,
-    coverImage: typeof coverImage === 'string' && coverImage.trim() ? coverImage.trim() : null,
   };
 }

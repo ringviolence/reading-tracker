@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { getActor } from '@/lib/auth';
 import { ensureSeason, refreshSeasonProgress } from '@/lib/badges';
 import { parseDateString, parsePositiveInt } from '@/lib/validation';
+import { joinAuthorNames } from '@/lib/authors';
 
 class SessionConflictError extends Error {}
 
@@ -36,11 +37,33 @@ export async function GET(request: NextRequest) {
         ? { date: { ...(from ? { gte: from } : {}), ...(beforeDay ? { lt: beforeDay } : {}) } }
         : {}),
     },
-    include: { book: { select: { title: true, author: true } } },
+    include: {
+      book: {
+        select: {
+          title: true,
+          authors: {
+            select: { author: { select: { id: true, name: true } } },
+            orderBy: { position: 'asc' },
+          },
+        },
+      },
+    },
     orderBy: [{ date: 'desc' }, { endPage: 'desc' }],
   });
 
-  return NextResponse.json(sessions);
+  return NextResponse.json(
+    sessions.map((s) => {
+      const authors = s.book.authors.map((a) => a.author);
+      return {
+        ...s,
+        book: {
+          title: s.book.title,
+          authors,
+          author: joinAuthorNames(authors.map((a) => a.name)),
+        },
+      };
+    }),
+  );
 }
 
 export async function POST(request: NextRequest) {

@@ -1,6 +1,7 @@
 import { prisma } from './db';
 import { computeLevel } from './levels';
 import { getSeasonForDate, seasonKey } from './seasons';
+import { loggedCompletedBookWhere } from './books';
 
 export type BadgeTier = 'bronze' | 'silver' | 'gold' | 'diamond';
 export type BadgeLine =
@@ -259,10 +260,11 @@ export async function refreshSeasonProgress(
     prisma.readingSession.findMany({
       where: { userId, date: { gte: season.startDate, lte: season.endDate } },
     }),
+    // Past books (finished, no sessions) give no XP or badges.
     prisma.book.findMany({
       where: {
         userId,
-        status: 'COMPLETED',
+        ...loggedCompletedBookWhere,
         completedAt: { gte: season.startDate, lte: season.endDate },
       },
     }),

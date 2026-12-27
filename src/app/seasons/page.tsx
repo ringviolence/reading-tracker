@@ -4,18 +4,21 @@ import { getCurrentUser } from '@/lib/auth';
 import { getSeasonForDate, seasonKey, type SeasonInfo } from '@/lib/seasons';
 import { summarizeSeason, badgeHint, highestBadgesPerLine } from '@/lib/badges';
 import { GENRE_LABELS, type Genre } from '@/types';
+import { joinAuthorNames } from '@/lib/authors';
+import { coverUrl } from '@/lib/bookDisplay';
 import SeasonFeed, { type SeasonCard } from './SeasonFeed';
 
 type SessionRow = { date: Date; pagesRead: number };
 type BookRow = {
   id: string;
   title: string;
-  author: string;
   genre: string;
   language: string;
   totalPages: number;
-  coverImage: string | null;
   completedAt: Date | null;
+  authors: { author: { name: string } }[];
+  cover: { hash: string } | null;
+  _count: { sessions: number };
 };
 
 async function getSeasonCards(userId: string): Promise<SeasonCard[]> {
@@ -29,12 +32,13 @@ async function getSeasonCards(userId: string): Promise<SeasonCard[]> {
       select: {
         id: true,
         title: true,
-        author: true,
         genre: true,
         language: true,
         totalPages: true,
-        coverImage: true,
         completedAt: true,
+        authors: { select: { author: { select: { name: true } } }, orderBy: { position: 'asc' } },
+        cover: { select: { hash: true } },
+        _count: { select: { sessions: true } },
       },
     }),
   ]);
@@ -65,7 +69,11 @@ async function getSeasonCards(userId: string): Promise<SeasonCard[]> {
 
   const cards: (SeasonCard & { sortKey: number })[] = [];
   for (const { info, sessions: seasonSessions, books } of Array.from(buckets.values())) {
-    const summary = summarizeSeason(seasonSessions, books);
+    // Past books (finished, no sessions) are listed but give no XP or badges.
+    const summary = summarizeSeason(
+      seasonSessions,
+      books.filter((b) => b._count.sessions > 0),
+    );
     cards.push({
       key: seasonKey(info),
       name: info.name,
@@ -74,6 +82,7 @@ async function getSeasonCards(userId: string): Promise<SeasonCard[]> {
       level: summary.level,
       pagesRead: summary.metrics.pagesRead,
       bestDay: summary.metrics.maxPagesInDay,
+      hasSessions: seasonSessions.length > 0,
       // One chip per badge line (highest tier reached), best first.
       badges: highestBadgesPerLine(summary.earnedBadges)
         .sort((a, b) => TIER_RANK[b.tier] - TIER_RANK[a.tier])
@@ -90,10 +99,10 @@ async function getSeasonCards(userId: string): Promise<SeasonCard[]> {
         .map((b) => ({
           id: b.id,
           title: b.title,
-          author: b.author,
+          author: joinAuthorNames(b.authors.map((a) => a.author.name)),
           genre: GENRE_LABELS[b.genre as Genre] ?? b.genre,
           totalPages: b.totalPages,
-          coverImage: b.coverImage,
+          coverUrl: coverUrl(b.id, b.cover),
         })),
       sortKey: info.startDate.getTime(),
     });

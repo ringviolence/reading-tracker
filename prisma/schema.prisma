@@ -19,6 +19,7 @@ model User {
   seasonProgress SeasonProgress[]
   badgeAwards    BadgeAward[]
   apiTokens      ApiToken[]
+  authors        Author[]
 }
 
 model Session {
@@ -59,7 +60,52 @@ model Book {
   createdAt   DateTime         @default(now())
   completedAt DateTime?
   source      String           @default("web")
+  // Edition read / first publication in any language. Rating is 1–5.
+  publisher     String?
+  publishedYear Int?
+  originalYear  Int?
+  rating        Int?
+  // Only for books without sessions; otherwise the first session's date.
+  startedAt   DateTime?
   sessions    ReadingSession[]
+  authors     BookAuthor[]
+  cover       BookCover?
+}
+
+model Author {
+  id      String       @id @default(cuid())
+  userId  String
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name    String
+  // Lower case, spaces and punctuation removed: "C.S. Lewis" = "C. S. Lewis".
+  nameKey String
+  books   BookAuthor[]
+
+  @@unique([userId, nameKey])
+}
+
+model BookAuthor {
+  bookId   String
+  book     Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  authorId String
+  author   Author @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  position Int
+
+  @@id([bookId, authorId])
+  @@index([authorId])
+}
+
+// Kept apart from Book so book lists never load image data.
+model BookCover {
+  id        String   @id @default(cuid())
+  bookId    String   @unique
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  data      Bytes
+  width     Int
+  height    Int
+  hash      String
+  sourceUrl String?
+  updatedAt DateTime @updatedAt
 }
 
 model ReadingSession {

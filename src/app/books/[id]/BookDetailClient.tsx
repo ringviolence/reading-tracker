@@ -4,8 +4,12 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ProgressBar from '@/components/ProgressBar';
-import { ALL_GENRES, GENRE_LABELS, Genre, LANGUAGES } from '@/types';
+import BookFormFields, { readBookForm } from '@/components/BookFormFields';
+import StarRating from '@/components/StarRating';
+import { GENRE_LABELS, Genre } from '@/types';
 import { localTodayKey } from '@/lib/dates';
+import { formatYears, type AuthorRef } from '@/lib/bookDisplay';
+import { uploadCover } from '@/lib/shrinkImage';
 
 function AddedByClaude() {
   return (
@@ -32,33 +36,85 @@ interface Book {
   title: string;
   subtitle?: string | null;
   author: string;
+  authors: AuthorRef[];
   genre: string;
   language: string;
   totalPages: number;
   currentPage: number;
   status: string;
-  coverImage?: string | null;
+  coverUrl: string | null;
   isbn?: string | null;
+  publisher?: string | null;
+  publishedYear?: number | null;
+  originalYear?: number | null;
+  rating?: number | null;
+  startedAt?: string | null;
   createdAt: string;
   completedAt?: string | null;
   source: string;
   sessions: ReadingSession[];
 }
 
-export default function BookDetailClient({ book: initialBook }: { book: Book }) {
+export default function BookDetailClient({
+  book: initialBook,
+  initialError = null,
+}: {
+  book: Book;
+  initialError?: string | null;
+}) {
   const router = useRouter();
   const [book, setBook] = useState(initialBook);
   const [imgError, setImgError] = useState(false);
+  const [isSavingRating, setIsSavingRating] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingDate, setEditingDate] = useState('');
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
 
   const genreLabel = GENRE_LABELS[book.genre as Genre] || book.genre;
+  const years = formatYears(book.publishedYear, book.originalYear);
+  const hasSessions = book.sessions.length > 0;
+  // A finished book without sessions: its dates are edited by hand.
+  const isPastBook = book.status === 'COMPLETED' && !hasSessions;
+  // The first session is the start for books with sessions.
+  const startedOn = hasSessions
+    ? book.sessions.reduce((a, b) => (a.date < b.date ? a : b)).date
+    : book.startedAt;
+
+  async function handleRating(rating: number | null) {
+    setIsSavingRating(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/books/${book.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating }),
+      });
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to save rating');
+      }
+      setBook({ ...book, rating });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An error occurred');
+    } finally {
+      setIsSavingRating(false);
+    }
+  }
+
+  async function handleRemoveCover() {
+    setError(null);
+    const response = await fetch(`/api/books/${book.id}/cover`, { method: 'DELETE' });
+    if (response.ok) {
+      setBook({ ...book, coverUrl: null });
+    } else {
+      setError((await response.json()).error || 'Failed to remove cover');
+    }
+  }
 
   async function handleEditBook(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -66,15 +122,11 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
     setError(null);
 
     const formData = new FormData(e.currentTarget);
+    const { body, cover } = readBookForm(formData);
     const data = {
-      title: formData.get('title') as string,
-      subtitle: (formData.get('subtitle') as string) || undefined,
-      author: formData.get('author') as string,
-      genre: formData.get('genre') as string,
-      language: formData.get('language') as string,
-      totalPages: parseInt(formData.get('totalPages') as string, 10),
-      isbn: (formData.get('isbn') as string) || undefined,
-      coverImage: (formData.get('coverImage') as string) || undefined,
+      ...body,
+      ...(!hasSessions ? { startedAt: (formData.get('startedAt') as string) || null } : {}),
+      ...(isPastBook ? { completedAt: formData.get('completedAt') as string } : {}),
     };
 
     try {
@@ -95,9 +147,16 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
       }
 
       const updated = await response.json();
-      setBook({ ...book, ...updated });
+      let coverUrl = updated.coverUrl;
+      try {
+        coverUrl = (await uploadCover(book.id, cover))?.coverUrl ?? coverUrl;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to save cover');
+      }
+      setBook({ ...book, ...updated, coverUrl, sessions: book.sessions });
       setImgError(false);
       setIsEditing(false);
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
@@ -239,127 +298,56 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
         {isEditing ? (
           <form onSubmit={handleEditBook} className="space-y-4">
             <h2 className="text-lg font-semibold text-ink mb-4">Edit Book</h2>
-            <div>
-              <label htmlFor="title" className="block text-sm font-medium text-gray-700 mb-1">
-                Title *
-              </label>
-              <input
-                type="text"
-                id="title"
-                name="title"
-                required
-                defaultValue={book.title}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-              />
-            </div>
-            <div>
-              <label htmlFor="subtitle" className="block text-sm font-medium text-gray-700 mb-1">
-                Subtitle
-              </label>
-              <input
-                type="text"
-                id="subtitle"
-                name="subtitle"
-                defaultValue={book.subtitle || ''}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-              />
-            </div>
-            <div>
-              <label htmlFor="author" className="block text-sm font-medium text-gray-700 mb-1">
-                Author *
-              </label>
-              <input
-                type="text"
-                id="author"
-                name="author"
-                required
-                defaultValue={book.author}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-              />
-            </div>
-            <div>
-              <label htmlFor="genre" className="block text-sm font-medium text-gray-700 mb-1">
-                Genre *
-              </label>
-              <select
-                id="genre"
-                name="genre"
-                required
-                defaultValue={book.genre}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
+            <BookFormFields
+              hasCover={!!book.coverUrl}
+              defaults={{
+                title: book.title,
+                subtitle: book.subtitle,
+                authors: book.authors.map((a) => a.name),
+                genre: book.genre,
+                language: book.language,
+                totalPages: book.totalPages,
+                publisher: book.publisher,
+                publishedYear: book.publishedYear,
+                originalYear: book.originalYear,
+                isbn: book.isbn,
+              }}
+            />
+            {book.coverUrl && (
+              <button
+                type="button"
+                onClick={handleRemoveCover}
+                className="text-sm text-gray-500 hover:text-red-500"
               >
-                <optgroup label="Fiction">
-                  {ALL_GENRES.slice(0, 8).map((g) => (
-                    <option key={g} value={g}>{GENRE_LABELS[g]}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Non-Fiction">
-                  {ALL_GENRES.slice(8, 19).map((g) => (
-                    <option key={g} value={g}>{GENRE_LABELS[g]}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Other">
-                  {ALL_GENRES.slice(19).map((g) => (
-                    <option key={g} value={g}>{GENRE_LABELS[g]}</option>
-                  ))}
-                </optgroup>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="language" className="block text-sm font-medium text-gray-700 mb-1">
-                Language *
-              </label>
-              <select
-                id="language"
-                name="language"
-                required
-                defaultValue={book.language}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-              >
-                {LANGUAGES.map((lang) => (
-                  <option key={lang} value={lang}>{lang}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="totalPages" className="block text-sm font-medium text-gray-700 mb-1">
-                Total Pages *
-              </label>
-              <input
-                type="number"
-                id="totalPages"
-                name="totalPages"
-                required
-                min={book.currentPage || 1}
-                defaultValue={book.totalPages}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-              />
-            </div>
-            <div>
-              <label htmlFor="isbn" className="block text-sm font-medium text-gray-700 mb-1">
-                ISBN
-              </label>
-              <input
-                type="text"
-                id="isbn"
-                name="isbn"
-                defaultValue={book.isbn || ''}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-              />
-            </div>
-            <div>
-              <label htmlFor="coverImage" className="block text-sm font-medium text-gray-700 mb-1">
-                Cover Image URL (optional, overrides ISBN lookup)
-              </label>
-              <input
-                type="url"
-                id="coverImage"
-                name="coverImage"
-                defaultValue={book.coverImage || ''}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-                placeholder="https://..."
-              />
-            </div>
+                Remove current cover
+              </button>
+            )}
+            {!hasSessions && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="startedAt" className="block text-sm font-medium text-gray-700 mb-1">
+                    Started
+                  </label>
+                  <input
+                    type="date" id="startedAt" name="startedAt" max={localTodayKey()}
+                    defaultValue={book.startedAt ? toInputDate(book.startedAt) : ''}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
+                  />
+                </div>
+                {isPastBook && (
+                  <div>
+                    <label htmlFor="completedAt" className="block text-sm font-medium text-gray-700 mb-1">
+                      Finished *
+                    </label>
+                    <input
+                      type="date" id="completedAt" name="completedAt" required max={localTodayKey()}
+                      defaultValue={book.completedAt ? toInputDate(book.completedAt) : ''}
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex gap-3">
               <button
                 type="submit"
@@ -382,8 +370,9 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
             <div className="flex items-start justify-between mb-4">
               <div className="flex gap-4">
                 {(() => {
-                  const coverSrc = book.coverImage || (book.isbn ? `https://covers.openlibrary.org/b/isbn/${book.isbn}-L.jpg?default=false` : null);
+                  const coverSrc = book.coverUrl;
                   return coverSrc && !imgError ? (
+                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={coverSrc}
                       alt={book.title}
@@ -406,8 +395,23 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
                   {book.subtitle && (
                     <p className="text-gray-500">{book.subtitle}</p>
                   )}
-                  <p className="text-gray-600 mt-1">by {book.author}</p>
+                  <p className="text-gray-600 mt-1">
+                    by{' '}
+                    {book.authors.map((a, i) => (
+                      <span key={a.id}>
+                        {i > 0 && (i === book.authors.length - 1 ? ' and ' : ', ')}
+                        <Link href={`/authors/${a.id}`} className="hover:text-forest hover:underline">
+                          {a.name}
+                        </Link>
+                      </span>
+                    ))}
+                  </p>
                   <p className="text-sm text-gray-400 mt-1">{genreLabel} · {book.language}</p>
+                  {(book.publisher || years) && (
+                    <p className="text-sm text-gray-400 mt-1">
+                      {[book.publisher, years].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                   {book.isbn && (
                     <p className="text-xs text-gray-400 mt-1">ISBN: {book.isbn}</p>
                   )}
@@ -428,17 +432,29 @@ export default function BookDetailClient({ book: initialBook }: { book: Book }) 
                   </span>
                   {book.completedAt && (
                     <span className="text-sm text-gray-400">
-                      on {formatDate(book.completedAt)}
+                      {startedOn ? `${formatDate(startedOn)} – ` : 'on '}
+                      {formatDate(book.completedAt)}
                     </span>
                   )}
+                  <StarRating
+                    value={book.rating ?? null}
+                    onChange={handleRating}
+                    size="text-xl"
+                    disabled={isSavingRating}
+                  />
                 </div>
               ) : (
+                <>
+                {startedOn && (
+                  <p className="text-sm text-gray-400 mb-2">Started {formatDate(startedOn)}</p>
+                )}
                 <ProgressBar
                   current={book.currentPage}
                   total={book.totalPages}
                   label="Reading Progress"
                   color="bg-forest"
                 />
+                </>
               )}
             </div>
           </div>

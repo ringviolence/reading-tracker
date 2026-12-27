@@ -29,7 +29,7 @@ Prisma CLI commands (`db push`, `seed`) therefore hit the local database by defa
 
 ## Architecture
 
-**Frontend pages** (`src/app/`): Next.js App Router with server components for data-fetching pages and `'use client'` components for interactive forms. Pages: dashboard (`/`), auth (`/login`, `/register`), books (`/books`, `/books/new`, `/books/[id]`), reading log (`/log`), badges (`/badges`), season history (`/seasons`), settings with API token management (`/settings`).
+**Frontend pages** (`src/app/`): Next.js App Router with server components for data-fetching pages and `'use client'` components for interactive forms. Pages: dashboard (`/`), auth (`/login`, `/register`), books (`/books`, `/books/new`, `/books/[id]`), authors (`/authors/[id]`, with rename/merge), reading log (`/log`), badges (`/badges`), season history (`/seasons`), settings with API token management (`/settings`).
 
 **API routes** (`src/app/api/`): Handle auth (`login`, `register`, `logout`), books (CRUD), reading sessions (logging, editing, badge awarding), API tokens, and a nightly cron (`cron/season-init`, see `vercel.json`). Books and sessions routes authenticate with `getActor(request)` from `src/lib/auth.ts`, which accepts the session cookie or an API token (see below). Token management uses `getCookieUser(request)` (cookie only).
 
@@ -40,19 +40,28 @@ Prisma CLI commands (`db push`, `seed`) therefore hit the local database by defa
 - `seasons.ts` — Meteorological seasons (spring Mar–May … winter Dec–Feb), keyed by UTC date
 - `streaks.ts` — Reading streak calculation (consecutive days), relative to the reader's local "today"
 - `dates.ts` — `todayKey(timeZone)` (server, from the `tz` cookie) and `localTodayKey()` (browser)
-- `validation.ts` — Input checks shared by the books and sessions routes (genre/language lists, positive integers, `YYYY-MM-DD` dates)
+- `validation.ts` — Input checks shared by the books and sessions routes (genre/language lists, positive integers, `YYYY-MM-DD` dates, optional book fields)
+- `authors.ts` — `authorNameKey()` (lower case, spaces/punctuation removed, letters like ø/é kept), find-or-create, `setBookAuthors()`, `renameAuthor()` (merges on a matching key), orphan cleanup
+- `books.ts` — `bookInclude` (ordered authors + cover hash, never image data) and `serializeBook()` (adds `authors`, joined `author`, `coverUrl`); `loggedCompletedBookWhere` excludes past books
+- `bookDisplay.ts` — Client-safe `coverUrl()` and `formatYears()` ("2015 (first published 2008)")
+- `covers.ts` — `sharp` pipeline: one WebP per book, ≤ 600 × 900, rotation applied, metadata stripped; save from upload, link, or Open Library by ISBN
+- `safeFetch.ts` — Downloads for cover links: https only, private/local addresses refused before every hop (≤ 3 redirects), connection pinned to the checked IP, 10 s / 10 MB limits
+- `shrinkImage.ts` — Browser-side: shrinks photos over 3 MB before upload (Vercel's request limit is 4.5 MB)
 - `points.ts` — Legacy points calculation, no longer used
 - `db.ts` — Singleton Prisma client
 
-**Database** (`prisma/schema.prisma`): PostgreSQL (Neon in production) with models for User, Session (auth cookie), ApiToken, Book, ReadingSession, Season, SeasonProgress (XP/level per user per season), and BadgeAward (per user per season). Requires `DATABASE_URL` environment variable (set automatically via Vercel). Path alias `@/*` maps to `./src/*`.
+**Database** (`prisma/schema.prisma`): PostgreSQL (Neon in production) with models for User, Session (auth cookie), ApiToken, Book, Author + BookAuthor (ordered authors per book), BookCover (image bytes, separate so book lists never load them), ReadingSession, Season, SeasonProgress (XP/level per user per season), and BadgeAward (per user per season). Requires `DATABASE_URL` environment variable (set automatically via Vercel). Path alias `@/*` maps to `./src/*`.
 
-**Types** (`src/types/index.ts`): Shared types including `BookStatus`, `Genre` (23 genres in fiction/non-fiction/other groups), `LANGUAGES`, and genre arrays/labels (`ALL_GENRES`, `GENRE_LABELS`).
+**Types** (`src/types/index.ts`): Shared types including `BookStatus`, `Genre` (24 genres in fiction/non-fiction/other groups), `LANGUAGES`, and genre arrays/labels (`ALL_GENRES`, `GENRE_LABELS`).
 
 ## Key Conventions
 
 - Genre and language must be values from `ALL_GENRES` / `LANGUAGES`; the API rejects anything else, because distinct genres and languages count towards badges
 - Session dates are stored as UTC midnight of the day they were read for (`YYYY-MM-DD` → `T00:00:00.000Z`). The log form sends the browser's local date
 - Badge awarding happens in `POST /api/sessions` after logging. Deleting or re-dating a session, and deleting or editing a book, call `recalculateSeasons()` so badges, XP and level reflect the remaining data. The nightly cron only awards, never revokes
+- **Past books**: a `COMPLETED` book with no sessions (added as "already read"). It counts in "books completed" and appears on `/seasons` in the season it was finished, but gives no XP or badges — use `loggedCompletedBookWhere` / filter on session count wherever completed books feed metrics
+- **Authors**: books link to `Author` rows via `BookAuthor` (ordered by `position`). The legacy `Book.author` string column is still written (joined "A, B and C") until it is dropped; read authors from the relation
+- **Covers**: always shown from `/api/books/[id]/cover?v=<hash>` (`coverUrl`). Pages never load images from other sites. The legacy `Book.coverImage` column is no longer read except by the migration script
 - Every `Book` and `ReadingSession` has `source`: `"web"` (cookie) or `"claude"` (API token), set by the server from how the request authenticated, never from the body
 - Books use string status values ("READING" / "COMPLETED"), not an enum
 - Auth cookies use `sameSite: 'lax'`, secure only in production
@@ -65,15 +74,30 @@ Send `Authorization: Bearer rt_...`. If an Authorization header is present and i
 
 | Endpoint | Notes |
 |---|---|
-| `GET /api/books?status=READING\|COMPLETED` | Your books |
+| `GET /api/books?status=READING\|COMPLETED` | Your books. Each has `authors: [{ id, name }]`, `author` (joined string), `coverUrl` |
 | `GET /api/books/[id]` | One book with its sessions |
-| `POST /api/books` | `title, author, genre, language, totalPages` (+ optional `subtitle, isbn, coverImage`). With a token, 409 `{ existingBookId }` if title and author match an existing book (case/space-insensitive) |
-| `PUT /api/books/[id]`, `DELETE /api/books/[id]` | Token: only books with `source: "claude"`; delete also refused if the book has any web session (403) |
+| `POST /api/books` | `title, authors: string[], genre, language, totalPages` (a single `author` string is still accepted). Optional: `subtitle, isbn, publisher, publishedYear, originalYear, rating (1–5), coverImage` (a link, downloaded once). Finished book: `status: "COMPLETED"` + `completedAt` (required) + optional `startedAt` — no sessions, no XP. With a token, 409 `{ existingBookId }` on the same title (case/space-insensitive) with at least one author in common. A failed cover link is reported as `coverError`; the book is still saved |
+| `PUT /api/books/[id]` | Same fields as POST. Optional fields missing from the request stay unchanged; `null` clears them. `startedAt` and `completedAt` only on books without sessions |
+| `PATCH /api/books/[id]` | Only the optional fields (e.g. `{ "rating": 4 }`) |
+| `DELETE /api/books/[id]` | Token: only books with `source: "claude"`, and refused if the book has any web session (403). PUT/PATCH/cover changes follow the same `source` rule |
+| `GET /api/books/[id]/cover` | The stored WebP (owner only, cached immutably) |
+| `PUT /api/books/[id]/cover` | Multipart `file`, a raw image body, or `{ "url": "https://..." }`; `DELETE` removes it |
+| `GET /api/authors`, `GET /api/authors/[id]` | Your authors (with `bookCount`); one author with their books. Renaming (`PATCH`, `{ name }`) is cookie-only and merges into an author with the same name key |
+| `GET /api/publishers` | Publishers used before, for suggestions |
 | `GET /api/sessions?from=YYYY-MM-DD&to=YYYY-MM-DD&bookId=...` | All optional, inclusive dates, newest first, includes `book.title` and `book.author` |
 | `POST /api/sessions` | `bookId, endPage, date`. `date` is required with a token. Advances `currentPage` and can complete a book of either source. Returns `newBadges` and `seasonProgress` |
 | `PATCH /api/sessions/[id]` (`{ date }`), `DELETE /api/sessions/[id]` | Token: only sessions with `source: "claude"` (403 otherwise) |
 
 Validation errors return 400; other users' records 403.
+
+## One-time data migrations
+
+Both print a plan by default and only write with `--apply`. Run against production with `DATABASE_URL` set to the Neon direct (non-pooler) URL:
+
+- `npx tsx scripts/migrate-authors.ts` — turns each legacy `author` string into Author records, splitting on commas and " and "
+- `npx tsx scripts/migrate-covers.ts` — downloads each `coverImage` link or Open Library ISBN cover (1.5 s apart) into BookCover and lists failures
+
+After checking the result in production, drop `Book.author` and `Book.coverImage` (remove them from the schema and from `setBookAuthors`/`syncLegacyAuthorColumn`, the book create in `POST /api/books`, and the seed).
 
 ## Deployment
 

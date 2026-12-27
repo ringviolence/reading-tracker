@@ -89,6 +89,11 @@ async function main() {
 
   console.log(`Created ${books.length} books`);
 
+  const { setBookAuthors } = await import('../src/lib/authors');
+  for (const book of books) {
+    await setBookAuthors(prisma, testUser.id, book.id, [book.author]);
+  }
+
   // Create reading sessions (spread over past 7 days for streak)
   const sessions = [];
   const now = new Date();

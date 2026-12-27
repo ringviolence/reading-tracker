@@ -2,12 +2,20 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ALL_GENRES, GENRE_LABELS, Genre, LANGUAGES } from '@/types';
+import BookFormFields, { readBookForm } from '@/components/BookFormFields';
+import StarRating from '@/components/StarRating';
+import { localTodayKey } from '@/lib/dates';
+import { uploadCover } from '@/lib/shrinkImage';
+
+const inputClass =
+  'w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest';
 
 export default function NewBookPage() {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [alreadyRead, setAlreadyRead] = useState(false);
+  const [rating, setRating] = useState<number | null>(null);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -15,15 +23,17 @@ export default function NewBookPage() {
     setError(null);
 
     const formData = new FormData(e.currentTarget);
+    const { body, cover } = readBookForm(formData);
     const data = {
-      title: formData.get('title') as string,
-      subtitle: (formData.get('subtitle') as string) || undefined,
-      author: formData.get('author') as string,
-      genre: formData.get('genre') as string,
-      language: formData.get('language') as string,
-      totalPages: parseInt(formData.get('totalPages') as string, 10),
-      isbn: (formData.get('isbn') as string) || undefined,
-      coverImage: (formData.get('coverImage') as string) || undefined,
+      ...body,
+      ...(alreadyRead
+        ? {
+            status: 'COMPLETED',
+            completedAt: formData.get('completedAt') as string,
+            startedAt: (formData.get('startedAt') as string) || null,
+            rating,
+          }
+        : {}),
     };
 
     try {
@@ -43,7 +53,19 @@ export default function NewBookPage() {
         throw new Error(errorData.error || 'Failed to add book');
       }
 
-      router.push('/books');
+      const book = await response.json();
+
+      // The book is saved; a cover problem is shown on its page instead.
+      let coverError: string | null = null;
+      try {
+        await uploadCover(book.id, cover);
+      } catch (err) {
+        coverError = err instanceof Error ? err.message : 'Failed to save cover';
+      }
+
+      router.push(
+        coverError ? `/books/${book.id}?coverError=${encodeURIComponent(coverError)}` : '/books',
+      );
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred');
@@ -51,6 +73,8 @@ export default function NewBookPage() {
       setIsSubmitting(false);
     }
   }
+
+  const today = localTodayKey();
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -63,138 +87,48 @@ export default function NewBookPage() {
       )}
 
       <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6 space-y-6">
-        <div>
-          <label htmlFor="title" className="block text-sm font-medium text-gray-700 mb-1">
-            Title *
-          </label>
-          <input
-            type="text"
-            id="title"
-            name="title"
-            required
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-            placeholder="Enter book title"
-          />
-        </div>
+        <BookFormFields />
 
-        <div>
-          <label htmlFor="subtitle" className="block text-sm font-medium text-gray-700 mb-1">
-            Subtitle (optional)
+        <div className="border-t border-gray-100 pt-6 space-y-4">
+          <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+            <input
+              type="checkbox"
+              checked={alreadyRead}
+              onChange={(e) => setAlreadyRead(e.target.checked)}
+              className="rounded border-gray-300 text-forest focus:ring-forest"
+            />
+            I&apos;ve already read this
           </label>
-          <input
-            type="text"
-            id="subtitle"
-            name="subtitle"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-            placeholder="Enter subtitle"
-          />
-        </div>
 
-        <div>
-          <label htmlFor="author" className="block text-sm font-medium text-gray-700 mb-1">
-            Author *
-          </label>
-          <input
-            type="text"
-            id="author"
-            name="author"
-            required
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-            placeholder="Enter author name"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="genre" className="block text-sm font-medium text-gray-700 mb-1">
-            Genre *
-          </label>
-          <select
-            id="genre"
-            name="genre"
-            required
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-          >
-            <option value="">Select a genre</option>
-            <optgroup label="Fiction">
-              {ALL_GENRES.slice(0, 8).map((genre) => (
-                <option key={genre} value={genre}>
-                  {GENRE_LABELS[genre as Genre]}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Non-Fiction">
-              {ALL_GENRES.slice(8, 19).map((genre) => (
-                <option key={genre} value={genre}>
-                  {GENRE_LABELS[genre as Genre]}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Other">
-              {ALL_GENRES.slice(19).map((genre) => (
-                <option key={genre} value={genre}>
-                  {GENRE_LABELS[genre as Genre]}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="language" className="block text-sm font-medium text-gray-700 mb-1">
-            Language *
-          </label>
-          <select
-            id="language"
-            name="language"
-            required
-            defaultValue="English"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-          >
-            {LANGUAGES.map((lang) => (
-              <option key={lang} value={lang}>{lang}</option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="totalPages" className="block text-sm font-medium text-gray-700 mb-1">
-            Total Pages *
-          </label>
-          <input
-            type="number"
-            id="totalPages"
-            name="totalPages"
-            required
-            min="1"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-            placeholder="Enter total pages"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="isbn" className="block text-sm font-medium text-gray-700 mb-1">
-            ISBN (optional)
-          </label>
-          <input
-            type="text"
-            id="isbn"
-            name="isbn"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-            placeholder="Enter ISBN"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="coverImage" className="block text-sm font-medium text-gray-700 mb-1">
-            Cover Image URL (optional, overrides ISBN lookup)
-          </label>
-          <input
-            type="url"
-            id="coverImage"
-            name="coverImage"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest"
-            placeholder="https://..."
-          />
+          {alreadyRead && (
+            <>
+              <p className="text-xs text-gray-500">
+                Books added as already read appear in your seasons and count as completed, but
+                give no XP or badges.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="startedAt" className="block text-sm font-medium text-gray-700 mb-1">
+                    Started
+                  </label>
+                  <input type="date" id="startedAt" name="startedAt" max={today} className={inputClass} />
+                </div>
+                <div>
+                  <label htmlFor="completedAt" className="block text-sm font-medium text-gray-700 mb-1">
+                    Finished *
+                  </label>
+                  <input
+                    type="date" id="completedAt" name="completedAt" required max={today}
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+              <div>
+                <span className="block text-sm font-medium text-gray-700 mb-1">Rating</span>
+                <StarRating value={rating} onChange={setRating} />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex gap-4">
