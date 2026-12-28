@@ -9,6 +9,7 @@ import StarRating from '@/components/StarRating';
 import { GENRE_LABELS, Genre } from '@/types';
 import { localTodayKey } from '@/lib/dates';
 import { formatYears, type AuthorRef } from '@/lib/bookDisplay';
+import { seriesLabel } from '@/lib/seriesProgress';
 import { uploadCover } from '@/lib/shrinkImage';
 
 function AddedByClaude() {
@@ -52,6 +53,7 @@ interface Book {
   createdAt: string;
   completedAt?: string | null;
   source: string;
+  series: { id: string; name: string; number: number | null } | null;
   sessions: ReadingSession[];
 }
 
@@ -311,6 +313,8 @@ export default function BookDetailClient({
                 publishedYear: book.publishedYear,
                 originalYear: book.originalYear,
                 isbn: book.isbn,
+                seriesName: book.series?.name,
+                seriesNumber: book.series?.number,
               }}
             />
             {book.coverUrl && (
@@ -394,6 +398,16 @@ export default function BookDetailClient({
                   )}
                   {book.subtitle && (
                     <p className="text-gray-500">{book.subtitle}</p>
+                  )}
+                  {book.series && (
+                    <p className="text-sm mt-1">
+                      <Link
+                        href={`/series/${book.series.id}`}
+                        className="text-forest hover:underline"
+                      >
+                        {seriesLabel(book.series)}
+                      </Link>
+                    </p>
                   )}
                   <p className="text-gray-600 mt-1">
                     by{' '}

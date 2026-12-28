@@ -5,6 +5,7 @@ import { deleteOrphanAuthors, setBookAuthors } from '@/lib/authors';
 import { recalculateSeasons } from '@/lib/badges';
 import { bookInclude, serializeBook } from '@/lib/books';
 import { tryAttachCover } from '@/lib/covers';
+import { parseSeriesRef, resolveBookSeries, SeriesError } from '@/lib/series';
 import {
   isFutureDate,
   parseBookInput,
@@ -121,6 +122,10 @@ export async function PUT(
     if ('error' in dates) {
       return NextResponse.json({ error: dates.error }, { status: 400 });
     }
+    const seriesRef = parseSeriesRef(body);
+    if (seriesRef && 'error' in seriesRef) {
+      return NextResponse.json({ error: seriesRef.error }, { status: 400 });
+    }
 
     // A finished book without sessions keeps its page count in step.
     const isPastBook = book.status === 'COMPLETED' && book._count.sessions === 0;
@@ -133,12 +138,17 @@ export async function PUT(
 
     const { authors, ...bookFields } = input;
     await prisma.$transaction(async (tx) => {
+      const series =
+        seriesRef !== undefined
+          ? await resolveBookSeries(tx, actor.user.id, actor.source, seriesRef)
+          : {};
       await tx.book.update({
         where: { id },
         data: {
           ...bookFields,
           ...optional,
           ...dates,
+          ...series,
           ...(isPastBook ? { currentPage: input.totalPages } : {}),
         },
       });
@@ -159,12 +169,15 @@ export async function PUT(
 
     return respondWithBook(id, coverError ? { coverError } : {});
   } catch (error) {
+    if (error instanceof SeriesError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error('Error updating book:', error);
     return NextResponse.json({ error: 'Failed to update book' }, { status: 500 });
   }
 }
 
-/** Partial update of the optional fields (rating, years, publisher, dates). */
+/** Partial update of the optional fields (rating, years, publisher, dates, series). */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -187,10 +200,23 @@ export async function PATCH(
     if ('error' in dates) {
       return NextResponse.json({ error: dates.error }, { status: 400 });
     }
+    const seriesRef = parseSeriesRef(body);
+    if (seriesRef && 'error' in seriesRef) {
+      return NextResponse.json({ error: seriesRef.error }, { status: 400 });
+    }
 
-    await prisma.book.update({ where: { id }, data: { ...optional, ...dates } });
+    await prisma.$transaction(async (tx) => {
+      const series =
+        seriesRef !== undefined
+          ? await resolveBookSeries(tx, actor.user.id, actor.source, seriesRef)
+          : {};
+      await tx.book.update({ where: { id }, data: { ...optional, ...dates, ...series } });
+    });
     return respondWithBook(id);
   } catch (error) {
+    if (error instanceof SeriesError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error('Error updating book:', error);
     return NextResponse.json({ error: 'Failed to update book' }, { status: 500 });
   }

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import BookFormFields, { readBookForm } from '@/components/BookFormFields';
 import StarRating from '@/components/StarRating';
 import { localTodayKey } from '@/lib/dates';
@@ -11,7 +11,19 @@ const inputClass =
   'w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-forest focus:border-forest';
 
 export default function NewBookPage() {
+  return (
+    <Suspense>
+      <NewBookForm />
+    </Suspense>
+  );
+}
+
+function NewBookForm() {
   const router = useRouter();
+  // "Add this book" on a series page links here with ?series=…&number=…
+  const searchParams = useSearchParams();
+  const presetSeries = searchParams.get('series');
+  const presetNumber = parseFloat(searchParams.get('number') ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [alreadyRead, setAlreadyRead] = useState(false);
@@ -87,7 +99,12 @@ export default function NewBookPage() {
       )}
 
       <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6 space-y-6">
-        <BookFormFields />
+        <BookFormFields
+          defaults={{
+            seriesName: presetSeries,
+            seriesNumber: Number.isFinite(presetNumber) ? presetNumber : null,
+          }}
+        />
 
         <div className="border-t border-gray-100 pt-6 space-y-4">
           <label className="flex items-center gap-2 text-sm font-medium text-gray-700">

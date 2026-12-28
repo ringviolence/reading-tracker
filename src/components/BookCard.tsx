@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import ProgressBar from './ProgressBar';
 import { GENRE_LABELS, Genre } from '@/types';
+import { seriesLabel } from '@/lib/seriesProgress';
 
 interface BookCardProps {
   id: string;
@@ -16,6 +17,7 @@ interface BookCardProps {
   status: string;
   coverUrl?: string | null;
   rating?: number | null;
+  series?: { name: string; number: number | null } | null;
 }
 
 export default function BookCard({
@@ -29,6 +31,7 @@ export default function BookCard({
   status,
   coverUrl,
   rating,
+  series,
 }: BookCardProps) {
   const [imgError, setImgError] = useState(false);
   const isCompleted = status === 'COMPLETED';
@@ -54,6 +57,7 @@ export default function BookCard({
           <h3 className="font-semibold text-ink truncate">{title}</h3>
           {subtitle && <p className="text-sm text-gray-500 truncate">{subtitle}</p>}
           <p className="text-sm text-gray-600 truncate">{author}</p>
+          {series && <p className="text-xs text-gray-500 truncate">{seriesLabel(series)}</p>}
           <p className="text-xs text-gray-400 mt-1">{genreLabel}</p>
           {isCompleted ? (
             <div className="flex items-center gap-2 mt-2">

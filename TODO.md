@@ -7,4 +7,5 @@
 - [x] Allow logging reading sessions for past dates (not just today)
 - [x] Add book covers via Open Library API (fetched automatically from ISBN)
 - [x] Store cover images in the database (upload, link, or ISBN lookup)
+- [x] Book series: progress, next up, read-elsewhere marks (`/books?view=series`, `/series/[id]`)
 - [ ] Drop legacy `Book.author` and `Book.coverImage` columns after checking the migration in production

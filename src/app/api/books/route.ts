@@ -4,6 +4,7 @@ import { getActor } from '@/lib/auth';
 import { authorNameKey, joinAuthorNames, setBookAuthors } from '@/lib/authors';
 import { bookInclude, serializeBook } from '@/lib/books';
 import { tryAttachCover } from '@/lib/covers';
+import { parseSeriesRef, resolveBookSeries, SeriesError } from '@/lib/series';
 import {
   isFutureDate,
   normalizeForMatch,
@@ -44,6 +45,10 @@ export async function POST(request: NextRequest) {
     const optional = parseOptionalBookFields(body);
     if ('error' in optional) {
       return NextResponse.json({ error: optional.error }, { status: 400 });
+    }
+    const seriesRef = parseSeriesRef(body);
+    if (seriesRef && 'error' in seriesRef) {
+      return NextResponse.json({ error: seriesRef.error }, { status: 400 });
     }
 
     // A book that is already finished: no sessions, so no XP or badges.
@@ -102,11 +107,15 @@ export async function POST(request: NextRequest) {
 
     const { authors, ...bookFields } = input;
     const created = await prisma.$transaction(async (tx) => {
+      const series = seriesRef
+        ? await resolveBookSeries(tx, actor.user.id, actor.source, seriesRef)
+        : {};
       const book = await tx.book.create({
         data: {
           userId: actor.user.id,
           ...bookFields,
           ...optional,
+          ...series,
           author: joinAuthorNames(authors),
           source: actor.source,
           status,
@@ -132,6 +141,9 @@ export async function POST(request: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof SeriesError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error('Error creating book:', error);
     return NextResponse.json({ error: 'Failed to create book' }, { status: 500 });
   }

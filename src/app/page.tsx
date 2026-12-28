@@ -126,6 +126,7 @@ export default async function Dashboard() {
                 status={book.status}
                 coverUrl={book.coverUrl}
                 rating={book.rating}
+                series={book.series}
               />
             ))}
           </div>

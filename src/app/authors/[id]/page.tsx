@@ -47,6 +47,7 @@ export default async function AuthorPage({ params }: { params: Promise<{ id: str
             status={book.status}
             coverUrl={book.coverUrl}
             rating={book.rating}
+            series={book.series}
           />
         ))}
       </div>

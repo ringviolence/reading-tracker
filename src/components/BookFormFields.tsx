@@ -26,6 +26,8 @@ export interface BookFormDefaults {
   publishedYear?: number | null;
   originalYear?: number | null;
   isbn?: string | null;
+  seriesName?: string | null;
+  seriesNumber?: number | null;
 }
 
 /** Reads the fields below into an API body plus the chosen cover (file or link). */
@@ -33,6 +35,8 @@ export function readBookForm(formData: FormData) {
   const text = (name: string) => ((formData.get(name) as string | null) ?? '').trim();
   const year = (name: string) => (text(name) ? parseInt(text(name), 10) : null);
   const file = formData.get('coverFile');
+  const seriesName = text('seriesName');
+  const seriesNumber = text('seriesNumber');
 
   return {
     body: {
@@ -46,6 +50,10 @@ export function readBookForm(formData: FormData) {
       publishedYear: year('publishedYear'),
       originalYear: year('originalYear'),
       isbn: text('isbn') || undefined,
+      // An empty series name takes the book out of its series.
+      series: seriesName
+        ? { name: seriesName, number: seriesNumber ? parseFloat(seriesNumber) : null }
+        : null,
     },
     cover: {
       file: file instanceof File && file.size > 0 ? file : null,
@@ -82,13 +90,19 @@ export default function BookFormFields({
   hasCover?: boolean;
 }) {
   const publisherListId = useId();
+  const seriesListId = useId();
   const [publishers, setPublishers] = useState<string[]>([]);
+  const [seriesNames, setSeriesNames] = useState<string[]>([]);
   const thisYear = new Date().getFullYear();
 
   useEffect(() => {
     fetch('/api/publishers')
       .then((r) => (r.ok ? r.json() : []))
       .then(setPublishers)
+      .catch(() => {});
+    fetch('/api/series')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: { name: string }[]) => setSeriesNames(list.map((s) => s.name)))
       .catch(() => {});
   }, []);
 
@@ -107,6 +121,26 @@ export default function BookFormFields({
       <div>
         <span className={labelClass}>Authors *</span>
         <AuthorsInput defaultValue={defaults.authors} />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-[1fr_8rem] gap-4">
+        <div>
+          <label htmlFor="seriesName" className={labelClass}>Series</label>
+          <input
+            type="text" id="seriesName" name="seriesName" list={seriesListId} maxLength={200}
+            defaultValue={defaults.seriesName ?? ''} placeholder="e.g. The Expanse" className={inputClass}
+          />
+          <datalist id={seriesListId}>
+            {seriesNames.map((n) => <option key={n} value={n} />)}
+          </datalist>
+        </div>
+        <div>
+          <label htmlFor="seriesNumber" className={labelClass}>Number</label>
+          <input
+            type="number" id="seriesNumber" name="seriesNumber" min={0} step="any"
+            defaultValue={defaults.seriesNumber ?? ''} placeholder="6, 2.5" className={inputClass}
+          />
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -29,7 +29,7 @@ Prisma CLI commands (`db push`, `seed`) therefore hit the local database by defa
 
 ## Architecture
 
-**Frontend pages** (`src/app/`): Next.js App Router with server components for data-fetching pages and `'use client'` components for interactive forms. Pages: dashboard (`/`), auth (`/login`, `/register`), books (`/books`, `/books/new`, `/books/[id]`), authors (`/authors/[id]`, with rename/merge), reading log (`/log`), badges (`/badges`), season history (`/seasons`), settings with API token management (`/settings`).
+**Frontend pages** (`src/app/`): Next.js App Router with server components for data-fetching pages and `'use client'` components for interactive forms. Pages: dashboard (`/`), auth (`/login`, `/register`), books (`/books`, with a Series tab at `/books?view=series`; `/books/new`, which takes `?series=…&number=…`; `/books/[id]`), series (`/series/[id]`, with slots, read-elsewhere marks, edit, rename/merge and delete), authors (`/authors/[id]`, with rename/merge), reading log (`/log`), badges (`/badges`), season history (`/seasons`), settings with API token management (`/settings`).
 
 **API routes** (`src/app/api/`): Handle auth (`login`, `register`, `logout`), books (CRUD), reading sessions (logging, editing, badge awarding), API tokens, and a nightly cron (`cron/season-init`, see `vercel.json`). Books and sessions routes authenticate with `getActor(request)` from `src/lib/auth.ts`, which accepts the session cookie or an API token (see below). Token management uses `getCookieUser(request)` (cookie only).
 
@@ -47,10 +47,12 @@ Prisma CLI commands (`db push`, `seed`) therefore hit the local database by defa
 - `covers.ts` — `sharp` pipeline: one WebP per book, ≤ 600 × 900, rotation applied, metadata stripped; save from upload, link, or Open Library by ISBN
 - `safeFetch.ts` — Downloads for cover links: https only, private/local addresses refused before every hop (≤ 3 redirects), connection pinned to the checked IP, 10 s / 10 MB limits
 - `shrinkImage.ts` — Browser-side: shrinks photos over 3 MB before upload (Vercel's request limit is 4.5 MB)
+- `series.ts` — Series find-or-create by name key for books (`resolveBookSeries`), settings validation, `serializeSeries()` (stored fields + calculated progress), `sortSeries()`, `renameSeries()` (merges on a matching key), `deleteSeries()`
+- `seriesProgress.ts` — Client-safe progress rules: `computeSeriesProgress()` (slots, read count, next up, state), `seriesLabel()` ("The Expanse #6")
 - `points.ts` — Legacy points calculation, no longer used
 - `db.ts` — Singleton Prisma client
 
-**Database** (`prisma/schema.prisma`): PostgreSQL (Neon in production) with models for User, Session (auth cookie), ApiToken, Book, Author + BookAuthor (ordered authors per book), BookCover (image bytes, separate so book lists never load them), ReadingSession, Season, SeasonProgress (XP/level per user per season), and BadgeAward (per user per season). Requires `DATABASE_URL` environment variable (set automatically via Vercel). Path alias `@/*` maps to `./src/*`.
+**Database** (`prisma/schema.prisma`): PostgreSQL (Neon in production) with models for User, Session (auth cookie), ApiToken, Book, Author + BookAuthor (ordered authors per book), BookCover (image bytes, separate so book lists never load them), Series (one per book at most, via `Book.seriesId` + `Book.seriesNumber`), ReadingSession, Season, SeasonProgress (XP/level per user per season), and BadgeAward (per user per season). Requires `DATABASE_URL` environment variable (set automatically via Vercel). Path alias `@/*` maps to `./src/*`.
 
 **Types** (`src/types/index.ts`): Shared types including `BookStatus`, `Genre` (24 genres in fiction/non-fiction/other groups), `LANGUAGES`, and genre arrays/labels (`ALL_GENRES`, `GENRE_LABELS`).
 
@@ -62,7 +64,13 @@ Prisma CLI commands (`db push`, `seed`) therefore hit the local database by defa
 - **Past books**: a `COMPLETED` book with no sessions (added as "already read"). It counts in "books completed" and appears on `/seasons` in the season it was finished, but gives no XP or badges — use `loggedCompletedBookWhere` / filter on session count wherever completed books feed metrics
 - **Authors**: books link to `Author` rows via `BookAuthor` (ordered by `position`). The legacy `Book.author` string column is still written (joined "A, B and C") until it is dropped; read authors from the relation
 - **Covers**: always shown from `/api/books/[id]/cover?v=<hash>` (`coverUrl`). Pages never load images from other sites. The legacy `Book.coverImage` column is no longer read except by the migration script
-- Every `Book` and `ReadingSession` has `source`: `"web"` (cookie) or `"claude"` (API token), set by the server from how the request authenticated, never from the body
+- **Series**: a book is in at most one series, with an optional `seriesNumber` (decimals allowed). Nothing about progress is stored; it is worked out from the books by `computeSeriesProgress()`:
+  - Main books have a whole number from 1 up. A number is *read* if a completed book has it or it is in `readElsewhere`, *reading* if a book with it is in progress, otherwise *unread*. Each number counts once. 0, fractions (2.5) and books without a number are extras: shown, never counted
+  - Slots run 1..`totalBooks`; for an open-ended series (`totalBooks` empty) only the known numbers are shown
+  - *Next up*: the first unread number after the highest read/reading one, else the lowest unread; never above `totalBooks`. None when `following` is false or the series is open-ended
+  - State, first that fits: Open-ended (no `totalBooks`) → Finished (all read, `isComplete`) → Caught up (all read) → Not continuing (some unread, not `following`) → In progress
+  - A main number (in a book or `readElsewhere`) above `totalBooks` is refused with 400, so raise the total first. Deleting a series keeps its books and clears both fields; series are never deleted automatically
+- Every `Book`, `ReadingSession` and `Series` has `source`: `"web"` (cookie) or `"claude"` (API token), set by the server from how the request authenticated, never from the body
 - Books use string status values ("READING" / "COMPLETED"), not an enum
 - Auth cookies use `sameSite: 'lax'`, secure only in production
 
@@ -74,11 +82,14 @@ Send `Authorization: Bearer rt_...`. If an Authorization header is present and i
 
 | Endpoint | Notes |
 |---|---|
-| `GET /api/books?status=READING\|COMPLETED` | Your books. Each has `authors: [{ id, name }]`, `author` (joined string), `coverUrl` |
+| `GET /api/books?status=READING\|COMPLETED` | Your books. Each has `authors: [{ id, name }]`, `author` (joined string), `coverUrl`, `series: { id, name, number }` or `null` |
 | `GET /api/books/[id]` | One book with its sessions |
-| `POST /api/books` | `title, authors: string[], genre, language, totalPages` (a single `author` string is still accepted). Optional: `subtitle, isbn, publisher, publishedYear, originalYear, rating (1–5), coverImage` (a link, downloaded once). Finished book: `status: "COMPLETED"` + `completedAt` (required) + optional `startedAt` — no sessions, no XP. With a token, 409 `{ existingBookId }` on the same title (case/space-insensitive) with at least one author in common. A failed cover link is reported as `coverError`; the book is still saved |
-| `PUT /api/books/[id]` | Same fields as POST. Optional fields missing from the request stay unchanged; `null` clears them. `startedAt` and `completedAt` only on books without sessions |
-| `PATCH /api/books/[id]` | Only the optional fields (e.g. `{ "rating": 4 }`) |
+| `POST /api/books` | `title, authors: string[], genre, language, totalPages` (a single `author` string is still accepted). Optional: `subtitle, isbn, publisher, publishedYear, originalYear, rating (1–5), coverImage` (a link, downloaded once), `series: { name, number? }` (found or created by name key; `null` = no series). Finished book: `status: "COMPLETED"` + `completedAt` (required) + optional `startedAt` — no sessions, no XP. With a token, 409 `{ existingBookId }` on the same title (case/space-insensitive) with at least one author in common. A failed cover link is reported as `coverError`; the book is still saved |
+| `PUT /api/books/[id]` | Same fields as POST, including `series`. Optional fields missing from the request stay unchanged; `null` clears them. `startedAt` and `completedAt` only on books without sessions |
+| `PATCH /api/books/[id]` | Only the optional fields (e.g. `{ "rating": 4 }` or `{ "series": { "name": "The Expanse", "number": 6 } }`). For `series`, missing = unchanged, `null` = remove from its series |
+| `GET /api/series`, `GET /api/series/[id]` | Stored fields (`totalBooks, isComplete, readElsewhere, following, source`) plus calculated `state` (`IN_PROGRESS`, `CAUGHT_UP`, `FINISHED`, `OPEN_ENDED`, `NOT_CONTINUING`), `readCount`, `nextNumber`, `author`, `slots` (`{ number, status, bookId, readElsewhere }`) and `books`. The list is grouped by state, most recently read first |
+| `PATCH /api/series/[id]` | `totalBooks` (positive whole number or `null`), `isComplete`, `readElsewhere` (whole numbers 1..`totalBooks`, replaces the list), `following`. Token: only series with `source: "claude"`. `name` renames (cookie only) and merges into a series with the same key: the target keeps its settings, `readElsewhere` is combined, books move over; the response's `id` is the one that remains |
+| `DELETE /api/series/[id]` | Cookie only. Books stay, without a series |
 | `DELETE /api/books/[id]` | Token: only books with `source: "claude"`, and refused if the book has any web session (403). PUT/PATCH/cover changes follow the same `source` rule |
 | `GET /api/books/[id]/cover` | The stored WebP (owner only, cached immutably) |
 | `PUT /api/books/[id]/cover` | Multipart `file`, a raw image body, or `{ "url": "https://..." }`; `DELETE` removes it |

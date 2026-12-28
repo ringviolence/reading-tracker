@@ -20,6 +20,7 @@ model User {
   badgeAwards    BadgeAward[]
   apiTokens      ApiToken[]
   authors        Author[]
+  series         Series[]
 }
 
 model Session {
@@ -67,9 +68,15 @@ model Book {
   rating        Int?
   // Only for books without sessions; otherwise the first session's date.
   startedAt   DateTime?
+  // At most one series. Whole numbers from 1 are main books; 0, 2.5 etc. are extras.
+  seriesId     String?
+  series       Series?          @relation(fields: [seriesId], references: [id], onDelete: SetNull)
+  seriesNumber Float?
   sessions    ReadingSession[]
   authors     BookAuthor[]
   cover       BookCover?
+
+  @@index([seriesId])
 }
 
 model Author {
@@ -80,6 +87,29 @@ model Author {
   // Lower case, spaces and punctuation removed: "C.S. Lewis" = "C. S. Lewis".
   nameKey String
   books   BookAuthor[]
+
+  @@unique([userId, nameKey])
+}
+
+// Progress (read count, next up, state) is calculated from the books, never stored.
+model Series {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  // Same key as Author.nameKey: "The Expanse" = "the expanse".
+  nameKey       String
+  // Main books published so far; empty for open-ended series.
+  totalBooks    Int?
+  // Finished: no more books are coming.
+  isComplete    Boolean  @default(false)
+  // Main book numbers read before tracking, with no Book row.
+  readElsewhere Int[]    @default([])
+  // false: not planning to read more (no "next up").
+  following     Boolean  @default(true)
+  source        String   @default("web")
+  createdAt     DateTime @default(now())
+  books         Book[]
 
   @@unique([userId, nameKey])
 }
